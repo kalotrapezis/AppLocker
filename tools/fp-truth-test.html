@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<meta charset="utf-8"><title>Fingerprint truth test</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#fbfbfa;--fg:#1d1c1a;--mut:#6b6862;--line:#e0ddd7;--card:#fff;--acc:#2f6f4f;--bad:#9c2b2b;--warn:#8a6420}
+@media(prefers-color-scheme:dark){:root{--bg:#191817;--fg:#eceae6;--mut:#9a958c;--line:#33312e;--card:#211f1e;--acc:#6fbf92;--bad:#e08a8a;--warn:#d8ad5f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 ui-sans-serif,system-ui,sans-serif;padding:2rem 1rem 5rem}
+main{max-width:46rem;margin:0 auto}
+h1{font-size:1.5rem;margin:0 0 .3rem}
+.sub{color:var(--mut);margin:0 0 2rem}
+section{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1.1rem 1.2rem;margin:0 0 1rem}
+h2{font-size:1.05rem;margin:0 0 .2rem;display:flex;gap:.5rem;align-items:baseline}
+h2 b{color:var(--acc);font-variant-numeric:tabular-nums}
+.why{color:var(--mut);font-size:.9rem;margin:0 0 .8rem}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:.6rem .7rem;margin:0;overflow-x:auto;font:13px/1.5 ui-monospace,monospace}
+.row{display:flex;gap:.5rem;align-items:center;margin:.6rem 0 0;flex-wrap:wrap}
+button{font:inherit;font-size:.85rem;padding:.3rem .7rem;border:1px solid var(--line);background:var(--bg);color:var(--fg);border-radius:6px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+label{font-size:.9rem;display:flex;gap:.35rem;align-items:center;cursor:pointer}
+.means{font-size:.88rem;margin:.7rem 0 0;padding-left:.8rem;border-left:2px solid var(--line)}
+.means div{margin:.25rem 0;color:var(--mut)}
+.means b{color:var(--fg);font-weight:600}
+.bad b{color:var(--bad)} .ok b{color:var(--acc)} .warn b{color:var(--warn)}
+textarea{width:100%;min-height:9rem;font:13px/1.5 ui-monospace,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:.6rem}
+.note{font-size:.85rem;color:var(--mut)}
+.hdr{border-left:3px solid var(--acc)}
+</style>
+<main>
+<h1>Fingerprint truth test</h1>
+<p class="sub">Four controls on the CS9711 reader. Each one answers a single question with a yes or a no, so neither of us has to read journals and guess. Run them in order.</p>
+
+<section class="hdr">
+<h2>Before you start</h2>
+<p class="why">Every case below is one line. The script writes everything to <code>~/fp-report.txt</code> as it goes, so nothing is lost if you stop halfway.</p>
+<pre id="c-all">cd ~/Έγγραφα/Claude/Coding/AppLocker &amp;&amp; ./tools/fp-truth-test.sh all</pre>
+<div class="row"><button data-copy="c-all">Copy</button><span class="note">Runs all four and prompts you before each. Or run them one at a time below.</span></div>
+</section>
+
+<section>
+<h2><b>1</b> 👻 Untouched sensor &times;5</h2>
+<p class="why">The one question nobody has answered cleanly. Does the reader ever report a match with nothing on it? Start it, then keep both hands off the laptop until it finishes (about a minute).</p>
+<pre id="c1">./tools/fp-truth-test.sh 1</pre>
+<div class="row"><button data-copy="c1">Copy</button>
+<label><input type="radio" name="q1" value="0/5 matched — nothing opened on an untouched sensor">0/5 matched</label>
+<label><input type="radio" name="q1" value="AT LEAST ONE match on an UNTOUCHED sensor">1 or more matched</label></div>
+<div class="means">
+<div class="ok"><b>0/5 → done.</b> The reader cannot open on nothing. Fingerprint is safe to use, and the veto on the lock screen has no reason to exist.</div>
+<div class="bad"><b>Any match → stop.</b> That is a real bypass. Fingerprint off everywhere until libfprint is fixed, and this becomes a bug report upstream.</div>
+</div>
+</section>
+
+<section>
+<h2><b>2</b> 👯 One press, two verifies</h2>
+<p class="why">On 24 November three app launches were allowed in 1.5 seconds, one driver match each. If one press can satisfy two verifies, that explains it with no bypass involved. Press on the first prompt only, then take your finger away.</p>
+<pre id="c2">./tools/fp-truth-test.sh 2</pre>
+<div class="row"><button data-copy="c2">Copy</button>
+<label><input type="radio" name="q2" value="press matched, second verify did NOT">only the press matched</label>
+<label><input type="radio" name="q2" value="ONE press matched TWICE">both matched</label></div>
+<div class="means">
+<div class="ok"><b>Only the first → correct.</b> One press, one authentication.</div>
+<div class="warn"><b>Both → found it.</b> The chip re-reports a stale match to whoever asks next. Harmless for one app, wrong for three at once. AppLocker should serialise its verifies.</div>
+</div>
+</section>
+
+<section>
+<h2><b>3</b> 🦹 Wrong finger</h2>
+<p class="why">Does the chip actually discriminate? Use any finger you never enrolled — only right index is on file. You ran this by hand already and it refused; this records it properly.</p>
+<pre id="c3">./tools/fp-truth-test.sh 3</pre>
+<div class="row"><button data-copy="c3">Copy</button>
+<label><input type="radio" name="q3" value="wrong finger refused">refused</label>
+<label><input type="radio" name="q3" value="WRONG FINGER ACCEPTED">accepted</label></div>
+<div class="means">
+<div class="ok"><b>Refused → the chip discriminates.</b> A match really is a match, and the <code>not matching any in the gallery</code> warning is cosmetic.</div>
+<div class="bad"><b>Accepted → fingerprint is worthless here.</b> Off everywhere.</div>
+</div>
+</section>
+
+<section>
+<h2><b>4</b> 👮 Right finger &times;5</h2>
+<p class="why">Not a security test — a reliability one. This is the number that decides whether fingerprint is worth having on this machine at all, and whether the fault is the USB link.</p>
+<pre id="c4">./tools/fp-truth-test.sh 4</pre>
+<div class="row"><button data-copy="c4">Copy</button>
+<label><input type="radio" name="q4" value="5/5 or 4/5 matched — link healthy">4 or 5 of 5</label>
+<label><input type="radio" name="q4" value="2-3 of 5 matched — link flaky">2 or 3 of 5</label>
+<label><input type="radio" name="q4" value="0-1 of 5 matched — link dead">0 or 1 of 5</label></div>
+<div class="means">
+<div class="ok"><b>4–5 → keep it.</b> Lift the lock-screen veto and use the finger.</div>
+<div class="warn"><b>2–3 → reseat the connector first</b>, then run this case again. Same reader, different cable seating, usually a different number.</div>
+<div class="bad"><b>0–1 with device errors → the link is dead.</b> Physical fix only; no PAM edit touches it. Use face.</div>
+</div>
+</section>
+
+<section class="hdr">
+<h2>Send it back</h2>
+<p class="why">Tick what happened above, press the button, paste the text into the chat. Or just paste <code>~/fp-report.txt</code> — it says the same thing with the raw output.</p>
+<div class="row"><button id="build">Build summary</button><button data-copy="out">Copy summary</button></div>
+<textarea id="out" placeholder="Tick the outcomes above, then press Build summary."></textarea>
+</section>
+</main>
+<script>
+document.querySelectorAll('button[data-copy]').forEach(b=>b.onclick=()=>{
+  const el=document.getElementById(b.dataset.copy);
+  navigator.clipboard.writeText(el.value!==undefined?el.value:el.textContent);
+  const t=b.textContent; b.textContent='Copied'; setTimeout(()=>b.textContent=t,900);
+});
+document.getElementById('build').onclick=()=>{
+  const q=n=>{const e=document.querySelector(`input[name=${n}]:checked`);return e?e.value:'not run';};
+  const lines=[
+    'Fingerprint truth test — '+new Date().toISOString().slice(0,16).replace('T',' '),
+    '1 untouched x5 : '+q('q1'),
+    '2 one press x2 : '+q('q2'),
+    '3 wrong finger : '+q('q3'),
+    '4 right finger : '+q('q4')];
+  const bad=q('q1').startsWith('AT LEAST')||q('q3').startsWith('WRONG');
+  lines.push('', bad?'=> a control FAILED, fingerprint is not trustworthy here'
+                  :'=> no bypass; remaining issue is reliability of the USB link');
+  document.getElementById('out').value=lines.join('\n');
+};
+</script>
