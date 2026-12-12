@@ -34,11 +34,11 @@ sudo applockerd set-methods apps "fingerprint, face, password"
 sudo applockerd set-methods files "fingerprint, face, password"
 ```
 
-**Not fixed here, and worth knowing:** `lockscreen_methods` is written and
-parsed but read by nothing. `pam_applocker` runs face recognition only — it
-never consults the policy and never touches the fingerprint reader. So the
-lock screen is face-or-password regardless of what that line says. Giving the
-lock screen the full method list is a separate change.
+**Lock screen:** fingerprint works there through **Settings → Fingerprint →
+Lock screen**. That switch adds `auth sufficient pam_fprintd.so` to KDE's
+`kde` PAM stack. The config file's `lockscreen_methods` line is saved, but
+nothing reads it: `pam_applocker` adds face only. Moving the lock screen onto
+the same method path as apps and files is a separate change.
 
 ### Also in 0.0.34
 
