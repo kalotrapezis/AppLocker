@@ -26,6 +26,14 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Which place is asking. Pairs with [`Policy::tier`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tier {
+    Apps,
+    Lockscreen,
+    Files,
+}
+
 /// What a single tier accepts. The three tiers are deliberately separate: an
 /// app launch, the lock screen and a file vault are different stakes, and the
 /// user asked for them to be configured apart.
@@ -241,15 +249,6 @@ impl Policy {
             p.allow_pin = true;
             p.allow_sudo = true;
         }
-        // The global switches are masters: a tier may narrow what is offered,
-        // never widen it past them. Without this, "Face unlock: off" in Settings
-        // left apps and files still asking for a face, because their method
-        // lists were written while it was on.
-        let clamp = |t: &mut TierPolicy, face_on: bool, fp_on: bool| {
-            t.face &= face_on;
-            t.fingerprint &= fp_on;
-            t.require_both &= t.face && t.fingerprint;
-        };
         let inherited = TierPolicy {
             face: p.face_enabled,
             fingerprint: p.allow_fingerprint,
@@ -267,11 +266,29 @@ impl Policy {
         if !seen_tiers.contains("files") {
             p.files = inherited;
         }
-        let (face_on, fp_on) = (p.face_enabled, p.allow_fingerprint);
-        clamp(&mut p.apps, face_on, fp_on);
-        clamp(&mut p.lockscreen, face_on, fp_on);
-        clamp(&mut p.files, face_on, fp_on);
+        // NOTE: the tiers are deliberately left UNCLAMPED here. The global
+        // switches are applied at use time by `tier()`, not baked into the
+        // stored lists. Clamping on load used to be written straight back out
+        // by `save()`, so turning Face off in Settings ERASED "face" from
+        // apps_methods/files_methods for good and turning it back on restored
+        // nothing — observed live 2026-12-05 with both masters on and
+        // `lockscreen_methods = password`.
         p
+    }
+
+    /// The tier as it should actually be used: the stored per-place list
+    /// narrowed by the global master switches. A place may ask for less than
+    /// the masters allow, never more.
+    pub fn tier(&self, kind: Tier) -> TierPolicy {
+        let mut t = match kind {
+            Tier::Apps => self.apps.clone(),
+            Tier::Lockscreen => self.lockscreen.clone(),
+            Tier::Files => self.files.clone(),
+        };
+        t.face &= self.face_enabled;
+        t.fingerprint &= self.allow_fingerprint;
+        t.require_both &= t.face && t.fingerprint;
+        t
     }
 
     /// Validate and write the policy `0644` (readable so the GUI can show it;
@@ -475,11 +492,19 @@ mod tests {
         )
         .unwrap();
         let p = Policy::load(&path);
-        assert!(!p.apps.face, "face off globally → not used for apps");
-        assert!(p.apps.fingerprint, "fingerprint stays, it is on globally");
-        assert!(!p.files.face);
-        assert!(!p.files.require_both, "cross-check needs both factors present");
-        assert!(p.files.password, "non-biometric methods are untouched");
+        let apps = p.tier(Tier::Apps);
+        let files = p.tier(Tier::Files);
+        assert!(!apps.face, "face off globally → not used for apps");
+        assert!(apps.fingerprint, "fingerprint stays, it is on globally");
+        assert!(!files.face);
+        assert!(!files.require_both, "cross-check needs both factors present");
+        assert!(files.password, "non-biometric methods are untouched");
+        // ...but the STORED preference survives, so flipping the master back
+        // on restores it instead of silently dropping it.
+        assert!(p.apps.face, "the stored list keeps face for when it returns");
+        let mut back = p;
+        back.face_enabled = true;
+        assert!(back.tier(Tier::Apps).face, "master back on → face returns");
         let _ = std::fs::remove_file(&path);
     }
 
@@ -489,8 +514,9 @@ mod tests {
         let path = tmp("inherit");
         std::fs::write(&path, "face = on\nfingerprint = off\nfallback = pin\n").unwrap();
         let p = Policy::load(&path);
-        assert!(p.apps.face && !p.apps.fingerprint && p.apps.pin && !p.apps.password);
-        assert!(p.lockscreen.face, "lock screen inherits face too");
+        let apps = p.tier(Tier::Apps);
+        assert!(apps.face && !apps.fingerprint && apps.pin && !apps.password);
+        assert!(p.tier(Tier::Lockscreen).face, "lock screen inherits face too");
         assert!(!p.lockscreen.pin, "but never the PIN: the greeter takes a password");
         assert!(p.files.pin);
         let _ = std::fs::remove_file(&path);

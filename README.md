@@ -118,48 +118,16 @@ the last two add `auth sufficient pam_fprintd.so` to KDE's and sudo's PAM
 stacks (`applocker-pam enable fingerprint` / `enable sudo-fingerprint`). Being
 `sufficient`, your password always still works, so neither can lock you out.
 
-### If your reader needs an out-of-distro driver
+### If the reader isn't found, or refuses your real finger
 
-Many cheap USB readers are supported by libfprint **upstream** before the
-distro ships that version. This machine is one: a *Chipsailing CS9711*
-(`2541:0236`), handled by libfprint's `cs9711` driver, which Ubuntu's
-`libfprint-2-2` 1.95.1 does not contain. The fix is to build libfprint from
-source; it installs into `/usr/local`, which the dynamic linker searches before
-`/usr/lib`, so `fprintd` picks it up with nothing else to configure:
+See **[FINGERPRINT.md](FINGERPRINT.md)**. It covers:
 
-```bash
-sudo apt install build-essential meson ninja-build pkg-config libglib2.0-dev \
-     libgusb-dev libnss3-dev libgudev-1.0-dev libcairo2-dev libsystemd-dev
-git clone https://gitlab.freedesktop.org/libfprint/libfprint.git
-cd libfprint && meson setup build --prefix=/usr/local -Ddrivers=all
-sudo ninja -C build install && sudo ldconfig
-sudo systemctl restart fprintd
-```
-
-Check which library is actually in use, and that your device is claimed:
-
-```bash
-ldd $(command -v fprintd 2>/dev/null || echo /usr/libexec/fprintd) | grep fprint
-fprintd-list "$USER"
-```
-
-Worth knowing before you rely on it:
-
-- The `/usr/local` build **shadows** the packaged one. `apt upgrade` will not
-  touch it, and it will not pick up distro security fixes — rebuild it
-  yourself. Deleting `/usr/local/lib/*/libfprint-2.so*` and running `ldconfig`
-  hands control back to the distro library.
-- Readers that match **on the chip** make libfprint log *"Driver reported a
-  match providing a scanned print that is not matching any in the gallery"*
-  during **ordinary, correct** authentications: the sensor decides, and
-  libfprint cannot map that answer onto its own record. It is noisy, not
-  sinister. AppLocker used to reject those and so refused real fingerprints;
-  it now accepts what PAM reports. Set `APPLOCKER_FP_VETO=1` to refuse them
-  again on hardware where that line really does mean trouble.
-- A loose USB connection is the usual cause of "it behaves like a different
-  finger": during a dropout `fprintd-list` reports **no enrolled prints at
-  all**. Check with `journalctl -k | grep "usb .*disconnect"` before blaming
-  the software.
+- **Readers the distro doesn't support yet.** Example: the Chipsailing CS9711
+  (`2541:0236`), which needs libfprint built from upstream.
+- **USB autosuspend.** If the reader works and then rejects every press, the
+  kernel is putting it to sleep. One udev rule fixes it (on the CS9711, 0/5 → 5/5).
+- **`tools/fp-truth-test.sh`**, which proves the reader rejects an untouched
+  sensor and an unenrolled finger.
 
 ## How it's put together
 

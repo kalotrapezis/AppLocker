@@ -112,6 +112,31 @@ Changes what matters: patience beats cleverness, so nothing may open by waiting.
 - [ ] Consider: a child can also just wait for a parent-unlocked session. The
   `reauth = every launch` setting (already on here) is what limits that.
 
+### [ ] 0q. THE LOCK SCREEN HAS NO METHOD PATH (found 2026-12-05)
+`lockscreen_methods` is written by Settings and parsed by `Policy`, and then
+read by NOTHING. `pam_applocker` runs `face/recognize.py` and only that: it
+never loads the policy, never asks the broker, never touches fprintd. So the
+lock screen is face-or-password whatever that line says, and the per-place
+lock-screen switch in Settings is decoration.
+- [x] FIXED SEPARATELY (0.0.34): the global switches used to be baked into the
+  stored per-place lists on save, so turning Face off ERASED `face` from
+  apps/files/lockscreen for good. Narrowing now happens at use time via
+  `Policy::tier(Tier)`; the stored preference survives a round trip. Verified
+  on the installed binary, and the user's flattened lists were restored by
+  hand (`set-methods apps|files "fingerprint, face, password"`).
+- [ ] DECIDE how the lock screen gets fingerprint. Two routes, not both:
+  (a) KDE's own service — restore `kde-fingerprint.applocker.bak` and delete
+      our `auth sufficient pam_fprintd.so timeout=10` from `/etc/pam.d/kde`
+      (two commands, no code, but then AppLocker is not in that decision and
+      `lockscreen_methods` stays a lie);
+  (b) `pam_applocker` asks the broker to run the lockscreen tier, so face,
+      fingerprint, PIN and password all come from one path — what the user
+      actually asked for ("the same path that works on the face"). Needs the
+      module to talk to the broker during PAM, which is the real work.
+- [ ] Until one lands, stop writing `lockscreen_methods` from Settings, or
+  mark it clearly as not in use. A switch that does nothing is worse than an
+  absent one.
+
 ### [x] 0m. THE "BYPASS" WAS MY MISREADING — veto off by default (0.0.31)
 Proof, 2026-11-24 20:11:33: a real finger opened `sudo` (no veto in that path)
 in the SAME SECOND libfprint logged "a scanned print that is not matching any
@@ -129,7 +154,119 @@ gallery entry, so it complains. It is not evidence of a fabricated match.
 - [ ] Open question nobody has tested cleanly: does an untouched sensor ever
   return verify-match? /tmp/fp-truth-test.sh case 3 answers it.
 
-### [!] 0i. FINGERPRINT BYPASS — REAL, OBSERVED, now opt-in (0.0.12)
+### [x] 0i. CLOSED — see 0m, which closed it on 2026-11-24. Do not re-derive.
+2026-12-05 spent a session re-deriving 0m from scratch because this heading
+still said "REAL, OBSERVED". It is not. Two new real-life controls, same
+verdict as 0m:
+- WRONG finger at a sudo prompt: did NOT unlock.
+- ONE press, two consecutive `fprintd-verify`: `verify-no-match`, then the
+  second returned nothing (15s, finger off). No match was ever produced
+  without a finger.
+User states the 14:29 Nov-24 session was OUR OWN testing with their finger on
+the reader, inconsistent run to run — which is what 0m already recorded.
+NEW AND NOT IN 0m — THE LOCK SCREEN (2026-12-05 12:38:59-12:39:19):
+- kscreenlocker_greet runs `kde-fingerprint`, `kde-smartcard` AND `kde` auth
+  stacks CONCURRENTLY (all three log pam_kwallet5). Two stacks claiming one
+  reader is a real conflict.
+- `kde-fingerprint` is still `pam_deny` from the retracted veto, so the reader
+  prompt the user sees at the lock screen comes from OUR stray
+  `auth sufficient pam_fprintd.so timeout=10` in `/etc/pam.d/kde` (ours; not in
+  `kde.applocker.bak`). Lift the veto AND drop that line together.
+- That attempt died on `Init: expected 8 bytes but got 8000` one second after
+  the claim — 0l's USB link, not auth.
+- The 12:38 settings run pulled pam_applocker out of BOTH `kde` and `sudo`
+  (`screenlock: disabled`, `sudo: disabled`) and left our fprintd line behind
+  in each. Settings should clean up its own leftovers.
+- Face's log signature is `matching against N profile(s)` — absent on the
+  three Zen allows, present on the Viber allow 10s later. Useful for telling
+  which factor fired, in any future argument about it.
+HARNESS: `tools/fp-truth-test.sh` + `tools/fp-truth-test.html`. Run that
+instead of reading journals.
+
+RUN 1 — 2026-12-05 13:04-13:10, user at the keyboard. 0m's open question is
+now ANSWERED and the security case is CLOSED:
+- 1 untouched x5 : 0/5 matched (five `Read failed` = our own 12s cancel).
+                   An untouched sensor never returns verify-match.
+- 2 one press x2 : one press, one auth. No stale re-report.
+- 3 wrong finger : refused.
+=> NO BYPASS. Three controls, all clean. Stop reopening this.
+
+THE REAL FAULT, measured for the first time:
+- 4 RIGHT finger x5 : 0/5 matched. Five clean `verify-no-match (done)` — the
+  device read the finger and REJECTED it, no device error.
+The same finger opened `sudo su` at 12:42:08. Between 12:42 and 13:08 the
+reader took THREE different USB addresses (003/002 -> 001/004 -> 003/005),
+6 disconnects by 13:04. So the chip/host gallery desyncs across a
+re-enumeration and matching silently stops working — 0l's mechanism, now with
+a number on it: 100% rejection of the enrolled finger after re-enumeration.
+This, not PAM and not a bypass, is the whole of the user's "the finger never
+works on the lock screen".
+- [ ] NEXT: re-enrol after the device settles (`fprintd-delete teo` then
+  `fprintd-enroll`) and re-run case 4. If it goes 5/5 the desync is repairable
+  in software and AppLocker could detect it (gallery present + N consecutive
+  no-match on an enrolled finger => prompt to re-enrol). If it stays 0/5 the
+  fix is the connector.
+- [ ] Case 4 at 0/5 means fingerprint is currently WORSE than useless as a
+  factor: it costs 10s per prompt and never succeeds. Face stays primary.
+
+### [x] 0p. ROOT CAUSE FOUND AND FIXED: USB AUTOSUSPEND (2026-12-05).
+### RETRACTS "FIX IS PHYSICAL" in 0l. Not the port. Not the cable. Not thin
+### enrolment. Not libfprint. Power management.
+CONFIRMED BY MEASUREMENT, same finger, same session, 10 minutes apart:
+    autosuspend on  (power/control=auto, status=suspended) -> case 4: 0/5
+    autosuspend off (power/control=on,   status=active)    -> case 4: 5/5
+Nothing else changed between the two runs. The re-enrol in between did NOT fix
+it on its own (0/5 was measured after it).
+```
+/sys/bus/usb/devices/3-1/   CS9711Fingprint
+  power/control              auto      <- autosuspend ENABLED
+  power/autosuspend_delay_ms 2000      <- sleeps after 2s idle
+  power/runtime_status       suspended
+  power/wakeup               disabled  <- cannot wake itself
+/sys/module/usbcore/parameters/autosuspend  2
+```
+Kernel log, the exact second the lock screen failed:
+```
+12:39:01 usb 3-1: USB disconnect, device number 2
+12:39:02 usb 3-1: new full-speed USB device number 4
+12:55:18 usb 3-1: USB disconnect, device number 4
+12:55:27 usb 1-2: new full-speed USB device number 4
+13:00:33 usb 1-2: USB disconnect, device number 4
+13:00:37 usb 3-1: new full-speed USB device number 5
+```
+Mechanism: idle 2s -> autosuspend -> a claim arrives -> resume fails on this
+firmware -> hub drops and re-enumerates it -> chip/host gallery desync ->
+every verify returns no-match until a re-enrol. That is 0l's "38 disconnects a
+day", 0f's `Init: expected 8 bytes but got 8000`, and the user's whole
+experience of "works in my terminal, never on the lock screen" (it is luck
+whether the device happened to be awake). It also explains why reseating
+helped sometimes: re-enumeration resets the gallery state.
+- [x] TESTED non-persistently first: `echo on | sudo tee
+  /sys/bus/usb/devices/3-1/power/control` then `./tools/fp-truth-test.sh 4`
+  => 5/5. (Beware: a `for` loop ending in a failed `[` test returns non-zero,
+  so `loop && next-command` silently skips the next command. Cost one round.)
+- [x] PERSISTED 2026-12-05, one udev file, no PAM involved:
+    /etc/udev/rules.d/99-cs9711-nosuspend.rules
+    ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="2541",
+      ATTR{idProduct}=="0236", TEST=="power/control", ATTR{power/control}="on"
+  Matched by id, NOT by `3-1`: the path moves on every re-enumeration (3-1,
+  1-2, 3-1 again, all within 25 minutes).
+  `udevadm verify` passes; rules reloaded; device reads control=on,
+  status=active. No TLP (inactive), no other rule touching usb power.
+  Undo: `sudo rm` that file.
+- [ ] NOT YET VERIFIED: that the rule fires at BOOT and on re-enumeration.
+  Only a reboot proves it. After the reboot, run `tools/fp-truth-test.sh 0`
+  (it prints power/control) and then case 4.
+- [ ] IF THIS HOLDS, several decisions unwind: the fingerprint veto, the
+  opt-in demotion, and "fix is physical" were all responses to a power
+  management bug. Re-run the whole harness after the udev rule before
+  changing any of them back.
+- [ ] REGARDLESS: AppLocker should notice the desync — gallery non-empty plus
+  N consecutive no-match on an enrolled finger means the template is stale,
+  so prompt to re-enrol and fall through to face immediately instead of
+  burning the 10s timeout on a device that cannot match.
+
+### [i] 0i-old. The original note, kept for the record (0.0.12)
 14:29:13-16: three locked Zen launches `allow (auth passed)` with NO finger, NO
 face (no `matching against` lines), NO dialog, NO password. fprintd logged three
 "Driver reported a match providing a scanned print that is not matching any in
@@ -146,10 +283,94 @@ the gallery" at those same seconds. User confirmed no finger on the reader.
   (`auth required pam_fprintd.so debug max-tries=5`). Removing fprintd from
   common-auth does NOT disable fingerprint at the KDE lock screen — this file
   must be neutered separately (`pam_fprintd` → `pam_deny`, backup kept at
-  `kde-fingerprint.applocker.bak`). It is a plasma conffile, so an upgrade will
-  ask about the local change. Re-enable by restoring the .bak.
+  `kde-fingerprint.applocker.bak`). NOT a conffile — `dpkg -S` finds no owning
+  package: KDE's users KCM writes this file when you enrol a print. So an
+  upgrade never touches our veto, but ONE visit to System Settings → Users →
+  fingerprint regenerates the file and the veto is gone. `fprintd-list` still
+  shows `right-index-finger` enrolled, so that click re-arms the 0i bypass on
+  the spot; `fprintd-delete <user>` makes the whole path inert with no file
+  edits at all. Re-enable by restoring the .bak.
   NOTE: `/etc/pam.d/applocker-password` matches a grep for pam_fprintd only in a
   COMMENT — it is pam_unix only, as intended.
+- [!] WE ALSO ADDED A SECOND READER STEP (2026-12-05, found while explaining
+  "finger never works on the lock screen"): `/etc/pam.d/kde` carries
+  `auth sufficient pam_fprintd.so timeout=10` on top of pam_applocker — our
+  line, absent from `kde.applocker.bak`. It sits in the PASSWORD stack, which
+  Plasma 6 runs CONCURRENTLY with `kde-fingerprint`. Two live stacks = two
+  Claims on one device; fprintd grants one and `AlreadyInUse` the other. So
+  restoring `kde-fingerprint.applocker.bak` ALONE is predicted to still fail —
+  drop our `kde` line in the same move. PREDICTION, not yet observed: the
+  real-life test decides it.
+  Journal proof the veto (not the hardware) is what fails today: every lock
+  logs `kscreenlocker_greet ... (kde-fingerprint:auth)` with NO
+  `Activating net.reactivated.Fprint` at that second — the reader never spins
+  up at the lock screen at all.
+- [!] OUR OWN sudo/auth-test RUNS ARE NOT EVIDENCE about the reader: during
+  driver testing the user DID place a finger on the prompts and was told to
+  stand down. The 10s-to-`device was disconnected` pattern under
+  `label="claude-desktop"` is 0l's USB desync, not "nobody touched it".
+  Only an untouched real-life run counts. Also: 0f says the reader PAM timeout
+  went 10s → 6s, but `/etc/pam.d/sudo` still reads `timeout=10`.
+- [x] REPRODUCED IN REAL LIFE, NOT A TEST (2026-12-05 12:42:08, user's own
+  `sudo su`, finger on the reader, nobody driving it):
+    `fp-print.c: line 636 (fp_print_equal): should not be reached`
+    `Driver reported a match providing a scanned print that is not matching
+     any in the gallery.`
+    `sudo[278772]: pam_unix(sudo:session): session opened for user root`
+  pam_fprintd returned SUCCESS on a match libfprint itself threw out, and
+  `sufficient` in /etc/pam.d/sudo opened the root session. The user reads this
+  as "fingerprint works in the terminal".
+- [x] WRONG-FINGER TEST RUN (2026-12-05, user, real life): a NON-enrolled
+  finger at the sudo prompt did NOT unlock. So 0i is NOT "any finger opens
+  it", and 12:42:08 was a REAL rejection of the wrong print. Downgrade 0i.
+  What that log line actually means (0l already said it): the CS9711 matches
+  ON-CHIP against its own store and hands libfprint a scan fitting no
+  host-side template, so libfprint warns and fprintd returns the chip's
+  verdict. Authentication IS happening — on the device, with the host gallery
+  decorative.
+  REMAINING EXPOSURE, untested: the chip's store is not the host's.
+  `fprintd-delete teo`, then try the finger — if it still unlocks, the chip
+  alone decides who gets root and we can neither see nor manage its
+  enrolments.
+  THE NOV-24 CASE, RE-READ FROM THE RAW JOURNAL (2026-12-05). User asked the
+  right question: was it face unlocking, not finger? The log says no.
+    14:28:31  face enabled — face ON
+    14:29:13  auth pid=28983 Zen Browser (prompting)
+    14:29:15  fprintd: fp_print_equal: should not be reached
+    14:29:15  fprintd: Driver reported a match ... not matching any in gallery
+    14:29:15  allow (auth passed)  pid=28983
+    14:29:15  ... same three lines again for pid=29032
+    14:29:16  ... same three lines again for pid=28976
+    14:29:20  auth pid=29648 Viber (prompting)
+    14:29:26  fprintd: Read failed: device was disconnected, aborting
+    14:29:26  applockerd: matching against 3 profile(s): Teo...
+    14:29:28  allow (auth passed)  pid=29648
+  Face's own signature is `matching against N profile(s)`. It is ABSENT at
+  14:29:13-16 and PRESENT at 14:29:26. So the three Zen allows came from the
+  fingerprint path; the Viber allow came from face AFTER the reader
+  disconnected. The sequential chain (finger, then face) is working correctly
+  in this very log — it just is not what opened the three Zen windows.
+  WHAT IS STILL WRONG, and it is narrower than "no finger": THREE separate
+  driver matches inside ~1.5s, one per bwrap pid. One press should satisfy one
+  verify, not three back-to-back claims. Either the chip re-reports a cached
+  match, or it matches on no input at all.
+  TEST (cheap, decisive): `timeout 15 fprintd-verify` twice with a SINGLE
+  press — a second `verify-match` off one press is the bug. And five times
+  touching nothing: any `verify-match` is the bug.
+- [x] SAME MINUTE, THE LOCK SCREEN FAILED HONESTLY (12:38:59-12:39:19):
+  kscreenlocker_greet runs `kde-fingerprint`, `kde-smartcard` AND `kde` auth
+  stacks CONCURRENTLY (all three log pam_kwallet5) — the concurrency predicted
+  above is confirmed. `kde-fingerprint` is still pam_deny, so the reader prompt
+  the user saw came from OUR `pam_fprintd timeout=10` line in `kde`. One second
+  after claim: `Init: expected 8 bytes but got 8000`, device never initialised,
+  fell through to the password at 12:39:19. Lock screen = 0l's dead USB link;
+  terminal = 0i's bogus match. Two different faults, one flaky reader.
+- [!] The 12:38 settings run REMOVED pam_applocker from both files
+  (`screenlock: disabled (/etc/pam.d/kde)`, `sudo: disabled (/etc/pam.d/sudo)`)
+  and left our pam_fprintd line behind in each. It also set face OFF and
+  fingerprint ON — the worst pairing on this box: the only factor left is the
+  one that can be bypassed. Settings should refuse fingerprint-on-with-face-off
+  while 0i stands, or at least warn.
 - [ ] Reproduction is intermittent. `applockerd auth-test <name>` (positional,
   NOT --app) retries it; with face ON it also opens a camera + dialog.
 

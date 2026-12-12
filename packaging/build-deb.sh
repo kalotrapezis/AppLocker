@@ -10,7 +10,7 @@ set -euo pipefail
 # Version is a fixed base + a testing-round letter that bumps every build:
 # 0.0.1-a, 0.0.1-b, ...  Pass an explicit letter to rebuild a round:
 #   packaging/build-deb.sh c
-VERSION_BASE="0.0.33"
+VERSION_BASE="0.0.34"
 ROUND_FILE="$(dirname "$0")/.build-round"
 # APPLOCKER_VERSION overrides the whole version string (for a real release, e.g.
 # APPLOCKER_VERSION=0.0.1 APPLOCKER_RELEASE=1 packaging/build-deb.sh). Otherwise
@@ -115,6 +115,7 @@ install -m 0644 "$REPO/Assets/Gemini-Applock.png" \
 install -m 0644 "$REPO/Assets/Gemini-Applock.png" "$STAGE/usr/share/pixmaps/applocker.png"
 install -m 0644 "$REPO/README.md" "$STAGE/usr/share/doc/applocker/README.md"
 install -m 0644 "$REPO/TESTS.md"  "$STAGE/usr/share/doc/applocker/TESTS.md"
+install -m 0644 "$REPO/FINGERPRINT.md" "$STAGE/usr/share/doc/applocker/FINGERPRINT.md"
 
 INSTALLED_KB="$(du -ks "$STAGE" | cut -f1)"
 
@@ -154,9 +155,12 @@ if [ -x /bin/systemctl ] || [ -x /usr/bin/systemctl ]; then
 	systemctl try-restart applockerd-broker.service >/dev/null 2>&1 || true
 	# Same for the GATE, when the admin has it on: without this, an upgrade
 	# installs the new binary but the old one keeps enforcing until a reboot —
-	# so a fix looks like it did nothing. try-restart is a no-op when it's off,
-	# which is the common case, so this never turns enforcement on.
-	systemctl try-restart applockerd.service >/dev/null 2>&1 || true
+	# so a fix looks like it did nothing. Keyed on *enabled*, not running: a gate
+	# that exited under a dev-mode marker is dead but still wanted. Disabled = left
+	# off, so this never turns enforcement on.
+	if systemctl is-enabled --quiet applockerd.service 2>/dev/null; then
+		systemctl restart applockerd.service >/dev/null 2>&1 || true
+	fi
 fi
 # Refresh the icon + desktop caches so the launcher icon appears immediately.
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true
@@ -201,9 +205,12 @@ if [ -x /bin/systemctl ] || [ -x /usr/bin/systemctl ]; then
 	systemctl try-restart applockerd-broker.service >/dev/null 2>&1 || true
 	# Same for the GATE, when the admin has it on: without this, an upgrade
 	# installs the new binary but the old one keeps enforcing until a reboot —
-	# so a fix looks like it did nothing. try-restart is a no-op when it's off,
-	# which is the common case, so this never turns enforcement on.
-	systemctl try-restart applockerd.service >/dev/null 2>&1 || true
+	# so a fix looks like it did nothing. Keyed on *enabled*, not running: a gate
+	# that exited under a dev-mode marker is dead but still wanted. Disabled = left
+	# off, so this never turns enforcement on.
+	if systemctl is-enabled --quiet applockerd.service 2>/dev/null; then
+		systemctl restart applockerd.service >/dev/null 2>&1 || true
+	fi
 fi
 # Refresh the icon + desktop caches so the launcher icon appears immediately.
 gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor >/dev/null 2>&1 || true

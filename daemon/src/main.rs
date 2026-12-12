@@ -859,7 +859,7 @@ fn signal_daemon_reload() {
 fn cmd_auth_test(app: Option<String>) {
     let app = app.unwrap_or_else(|| "auth-test".to_string());
     // auth-test mirrors the gate, so it must mirror the apps tier too.
-    let tier = policy::load_default().apps;
+    let tier = policy::load_default().tier(policy::Tier::Apps);
     let (face, attempts, face_live) = face::build_for(tier.face);
     let system = SystemFallback::for_tier(&tier);
     let user = system.user.clone();
@@ -1399,7 +1399,7 @@ fn handle_event(
                 thread::spawn(move || {
                     // Locked apps run the "apps" tier: its own methods, its
                     // own cross-check setting, its own liveness.
-                    let tier = policy::load_default().apps;
+                    let tier = policy::load_default().tier(policy::Tier::Apps);
                     let (face, attempts, face_live) = face::build_for(tier.face);
                     let system = SystemFallback::for_tier(&tier);
                     let finger_live = system.fingerprint_available();

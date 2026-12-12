@@ -3,6 +3,56 @@
 Newest first. `0.0.1-<letter>` entries were testing rounds leading up to the first
 real release, **0.0.1**.
 
+## 0.0.34 — the master switches stop eating your per-place settings
+
+Turning **Face unlock** off in Settings did not just stop face being used — it
+**erased** `face` from every per-place list, permanently. Turning it back on
+restored nothing. Same for fingerprint. Caught live on this machine:
+
+```
+face = on                                ← master ON
+fingerprint = on                         ← master ON
+apps_methods       = face, password      ← fingerprint gone for good
+lockscreen_methods = password            ← both gone for good
+files_methods      = face, password      ← fingerprint gone for good
+```
+
+Both masters on, yet nothing but a password offered. The cause: the load path
+clamped the per-place lists to the masters, and `save()` wrote the clamped
+result straight back, so one toggle off destroyed the preference.
+
+The masters are still masters — a place can never offer more than the global
+switch allows — but the narrowing now happens at **use** time
+(`Policy::tier()`), and the stored preference survives. Flip Face back on and
+the places that wanted it have it again.
+
+If your config was already flattened, the lists do not repair themselves.
+Re-tick the per-place switches in Settings once, or:
+
+```
+sudo applockerd set-methods apps "fingerprint, face, password"
+sudo applockerd set-methods files "fingerprint, face, password"
+```
+
+**Not fixed here, and worth knowing:** `lockscreen_methods` is written and
+parsed but read by nothing. `pam_applocker` runs face recognition only — it
+never consults the policy and never touches the fingerprint reader. So the
+lock screen is face-or-password regardless of what that line says. Giving the
+lock screen the full method list is a separate change.
+
+### Also in 0.0.34
+
+- **Upgrading from a dev build turns the gate back on.** A dev package leaves
+  `/etc/applocker/dev-mode` behind, and the gate exits on startup while that
+  file exists. A release install already deleted the file, but it only used
+  `try-restart`, which skips a stopped service, so the gate stayed off until
+  the next reboot. Now the install restarts the gate whenever it is enabled.
+  If the gate is disabled, it stays off.
+- **[FINGERPRINT.md](FINGERPRINT.md):** readers that need an upstream
+  libfprint, the USB-autosuspend fix (udev rule, 0/5 → 5/5 on a CS9711), and
+  `tools/fp-truth-test.sh` to prove the reader rejects what it should.
+  Shipped in `/usr/share/doc/applocker/`.
+
 ## 0.0.33 — one launch asks once
 
 "Password fails the second time" — it wasn't failing. You were being asked
